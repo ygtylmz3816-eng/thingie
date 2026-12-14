@@ -1,0 +1,1319 @@
+--[[
+	Venice Hub v2
+	Loader:
+		loadstring(game:HttpGet("https://raw.githubusercontent.com/<you>/<repo>/main/venicehub.lua"))()
+
+	Varsayilan: RMB = nisan | RShift = menu
+--]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local lp = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+if _G.__veniceHub then pcall(_G.__veniceHub.Destroy) end
+
+local Hub = {
+	Boxes = {},
+	Connections = {},
+	aimDir = nil,
+	sticky = nil,
+	aimToggled = false,
+	listening = nil,
+	fps = 0,
+}
+_G.__veniceHub = Hub
+
+local Config = {
+	Aimbot = false,
+	AimKeyName = "MouseButton2",
+	AimMode = "Hold",
+	TargetSort = "Crosshair",
+	AimPart = "Head",
+	Smoothing = 0.35,
+	Instant = false,
+	Prediction = 0.12,
+	Sticky = true,
+	MaxAimDist = 1200,
+	TeamCheck = true,
+	FriendCheck = true,
+	WallCheck = false,
+	AutoFire = false,
+	FOV = 130,
+	FOVFill = false,
+	FOVColor = Color3.fromRGB(255, 255, 255),
+
+	ESP = false,
+	Boxes = true,
+	BoxStyle = "Full",
+	Names = true,
+	Distances = true,
+	HealthBar = true,
+	Skeleton = true,
+	Tracers = false,
+	HeadDot = true,
+	Chams = true,
+	Weapons = true,
+	WeaponNames = false,
+	TextSize = 11,
+	ShowTeammates = false,
+	MaxDistance = 1200,
+	Transparency = 0,
+	Rainbow = false,
+	EnemyColor = Color3.fromRGB(255, 60, 60),
+	TeamColor = Color3.fromRGB(90, 220, 120),
+	TracerColor = Color3.fromRGB(120, 130, 255),
+
+	GuiKeyName = "RightShift",
+	Watermark = true,
+	Notifications = true,
+	HudVisible = true,
+}
+
+---------------------------------------------------------------------
+-- utils
+---------------------------------------------------------------------
+local function bind(signal, fn)
+	local c = signal:Connect(fn)
+	table.insert(Hub.Connections, c)
+	return c
+end
+
+local function isTeammate(plr)
+	local a, b = lp.Team, plr.Team
+	return a ~= nil and a == b
+end
+
+local function isFriend(plr)
+	local ok, res = pcall(function() return lp:IsFriendsWith(plr.UserId) end)
+	return ok and res
+end
+
+local function resolveInput(name)
+	if Enum.UserInputType[name] then return "mouse", Enum.UserInputType[name] end
+	if Enum.KeyCode[name] then return "key", Enum.KeyCode[name] end
+	return nil, nil
+end
+
+local function inputHeld(name)
+	local kind, val = resolveInput(name)
+	if not kind then return false end
+	if kind == "mouse" then return UserInputService:IsMouseButtonPressed(val) end
+	return UserInputService:IsKeyDown(val)
+end
+
+local function hsv(h)
+	return Color3.fromHSV(h, 0.75, 1)
+end
+
+---------------------------------------------------------------------
+-- GUI parent
+---------------------------------------------------------------------
+local parentGui
+do
+	local ok, res = pcall(function() return gethui and gethui() end)
+	if ok and res then
+		parentGui = res
+	else
+		parentGui = lp:WaitForChild("PlayerGui")
+	end
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "VeniceHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 9999
+gui.Parent = parentGui
+Hub.Gui = gui
+
+---------------------------------------------------------------------
+-- notifications
+---------------------------------------------------------------------
+local notifHolder = Instance.new("Frame")
+notifHolder.AnchorPoint = Vector2.new(1, 0)
+notifHolder.Position = UDim2.new(1, -12, 0, 12)
+notifHolder.Size = UDim2.fromOffset(220, 0)
+notifHolder.AutomaticSize = Enum.AutomaticSize.Y
+notifHolder.BackgroundTransparency = 1
+notifHolder.Parent = gui
+
+local notifLayout = Instance.new("UIListLayout")
+notifLayout.Padding = UDim.new(0, 4)
+notifLayout.SortOrder = Enum.SortOrder.LayoutOrder
+notifLayout.Parent = notifHolder
+
+local function notify(text)
+	if not Config.Notifications then return end
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 26)
+	card.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+	card.BackgroundTransparency = 1
+	card.BorderSizePixel = 0
+	card.Parent = notifHolder
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 5)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(120, 130, 255)
+	stroke.Transparency = 1
+	stroke.Parent = card
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -16, 1, 0)
+	label.Position = UDim2.new(0, 10, 0, 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.Gotham
+	label.TextSize = 11
+	label.TextColor3 = Color3.fromRGB(235, 235, 245)
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Text = text
+	label.TextTransparency = 1
+	label.Parent = card
+
+	TweenService:Create(card, TweenInfo.new(0.15), { BackgroundTransparency = 0.15 }):Play()
+	TweenService:Create(stroke, TweenInfo.new(0.15), { Transparency = 0.4 }):Play()
+	TweenService:Create(label, TweenInfo.new(0.15), { TextTransparency = 0 }):Play()
+
+	task.delay(2.4, function()
+		TweenService:Create(card, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(stroke, TweenInfo.new(0.3), { Transparency = 1 }):Play()
+		TweenService:Create(label, TweenInfo.new(0.3), { TextTransparency = 1 }):Play()
+		task.wait(0.35)
+		card:Destroy()
+	end)
+end
+
+---------------------------------------------------------------------
+-- FOV circle
+---------------------------------------------------------------------
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.BackgroundTransparency = 1
+fovCircle.Visible = false
+fovCircle.Parent = gui
+Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke")
+fovStroke.Thickness = 1
+fovStroke.Transparency = 0.55
+fovStroke.Parent = fovCircle
+
+---------------------------------------------------------------------
+-- watermark
+---------------------------------------------------------------------
+local mark = Instance.new("Frame")
+mark.Position = UDim2.fromOffset(12, 12)
+mark.Size = UDim2.fromOffset(150, 22)
+mark.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+mark.BackgroundTransparency = 0.2
+mark.BorderSizePixel = 0
+mark.Parent = gui
+Instance.new("UICorner", mark).CornerRadius = UDim.new(0, 4)
+local markStroke = Instance.new("UIStroke")
+markStroke.Color = Color3.fromRGB(45, 45, 55)
+markStroke.Parent = mark
+local markLabel = Instance.new("TextLabel")
+markLabel.Size = UDim2.new(1, -10, 1, 0)
+markLabel.Position = UDim2.fromOffset(8, 0)
+markLabel.BackgroundTransparency = 1
+markLabel.Font = Enum.Font.GothamBold
+markLabel.TextSize = 10
+markLabel.TextColor3 = Color3.fromRGB(235, 235, 245)
+markLabel.TextXAlignment = Enum.TextXAlignment.Left
+markLabel.Text = "venice hub"
+markLabel.Parent = mark
+
+---------------------------------------------------------------------
+-- ESP container
+---------------------------------------------------------------------
+local espFolder = Instance.new("Folder")
+espFolder.Name = "ESP"
+espFolder.Parent = gui
+Hub.ESPFolder = espFolder
+
+local R15_PAIRS = {
+	{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+	{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+	{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+	{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+	{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+}
+local R6_PAIRS = {
+	{ "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
+	{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
+}
+
+local function makeLine(parent, color, thickness, transparency)
+	local line = Instance.new("Frame")
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.BackgroundColor3 = color
+	line.BackgroundTransparency = transparency
+	line.BorderSizePixel = 0
+	line.Visible = false
+	line.Parent = parent
+	return line
+end
+
+local function createBox(plr)
+	local container = Instance.new("Frame")
+	container.BackgroundTransparency = 1
+	container.BorderSizePixel = 0
+	container.Visible = false
+	container.Parent = espFolder
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 1.5
+	stroke.Parent = container
+	Instance.new("UICorner", container).CornerRadius = UDim.new(0, 2)
+
+	local weapon = Instance.new("TextLabel")
+	weapon.AnchorPoint = Vector2.new(0.5, 1)
+	weapon.Position = UDim2.new(0.5, 0, 0, -17)
+	weapon.Size = UDim2.new(1, 70, 0, 11)
+	weapon.BackgroundTransparency = 1
+	weapon.Font = Enum.Font.GothamBold
+	weapon.TextSize = 9
+	weapon.TextColor3 = Color3.fromRGB(220, 220, 230)
+	weapon.TextStrokeTransparency = 0.3
+	weapon.Text = ""
+	weapon.Parent = container
+
+	local name = Instance.new("TextLabel")
+	name.AnchorPoint = Vector2.new(0.5, 1)
+	name.Position = UDim2.new(0.5, 0, 0, -2)
+	name.Size = UDim2.new(1, 60, 0, 13)
+	name.BackgroundTransparency = 1
+	name.Font = Enum.Font.GothamBold
+	name.TextSize = 11
+	name.TextColor3 = Color3.fromRGB(255, 255, 255)
+	name.TextStrokeTransparency = 0.4
+	name.Text = plr.Name
+	name.Parent = container
+
+	local distLabel = Instance.new("TextLabel")
+	distLabel.AnchorPoint = Vector2.new(0.5, 0)
+	distLabel.Position = UDim2.new(0.5, 0, 1, 2)
+	distLabel.Size = UDim2.new(1, 60, 0, 12)
+	distLabel.BackgroundTransparency = 1
+	distLabel.Font = Enum.Font.Gotham
+	distLabel.TextSize = 10
+	distLabel.TextColor3 = Color3.fromRGB(230, 230, 230)
+	distLabel.TextStrokeTransparency = 0.4
+	distLabel.Text = ""
+	distLabel.Parent = container
+
+	local hpBack = Instance.new("Frame")
+	hpBack.AnchorPoint = Vector2.new(1, 1)
+	hpBack.Position = UDim2.new(0, -4, 1, 0)
+	hpBack.Size = UDim2.new(0, 3, 1, 0)
+	hpBack.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
+	hpBack.BorderSizePixel = 0
+	hpBack.Parent = container
+
+	local hpFill = Instance.new("Frame")
+	hpFill.AnchorPoint = Vector2.new(0, 1)
+	hpFill.Position = UDim2.new(0, 0, 1, 0)
+	hpFill.Size = UDim2.new(1, 0, 1, 0)
+	hpFill.BackgroundColor3 = Color3.fromRGB(80, 220, 90)
+	hpFill.BorderSizePixel = 0
+	hpFill.Parent = hpBack
+
+	local headDot = Instance.new("Frame")
+	headDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	headDot.Size = UDim2.fromOffset(6, 6)
+	headDot.BackgroundTransparency = 0
+	headDot.BorderSizePixel = 0
+	headDot.Parent = container
+	Instance.new("UICorner", headDot).CornerRadius = UDim.new(1, 0)
+
+	local skeletonFolder = Instance.new("Folder")
+	skeletonFolder.Parent = espFolder
+
+	local lines = {}
+	for i = 1, 14 do
+		lines[i] = makeLine(skeletonFolder, Config.EnemyColor, 1, 0.15)
+	end
+
+	local tracer = makeLine(espFolder, Config.TracerColor, 1.5, 0.3)
+
+	local highlight = Instance.new("Highlight")
+	highlight.FillTransparency = 0.6
+	highlight.OutlineTransparency = 1
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	highlight.Enabled = false
+
+	return {
+		Frame = container, Stroke = stroke, Name = name, Dist = distLabel, Weapon = weapon,
+		Health = hpFill, HeadDot = headDot, Lines = lines, Tracer = tracer, Highlight = highlight,
+	}
+end
+
+local function setupPlayer(plr)
+	if plr == lp then return end
+	local existing = Hub.Boxes[plr]
+	if existing and existing.Frame.Parent then return end
+	Hub.Boxes[plr] = createBox(plr)
+end
+
+local function destroyBox(plr)
+	local data = Hub.Boxes[plr]
+	if not data then return end
+	data.Frame:Destroy()
+	for _, l in ipairs(data.Lines) do l:Destroy() end
+	data.Tracer:Destroy()
+	data.Highlight:Destroy()
+	Hub.Boxes[plr] = nil
+end
+
+---------------------------------------------------------------------
+-- camera
+---------------------------------------------------------------------
+local function refreshCamera()
+	camera = workspace.CurrentCamera
+	if not camera then return nil end
+
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		if camera.CameraSubject ~= hum then camera.CameraSubject = hum end
+		local ct = camera.CameraType
+		if ct ~= Enum.CameraType.Custom and ct ~= Enum.CameraType.Scriptable then
+			camera.CameraType = Enum.CameraType.Custom
+		end
+	end
+
+	return camera
+end
+
+---------------------------------------------------------------------
+-- aim
+---------------------------------------------------------------------
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function passesFilters(plr, char, hum, head, root)
+	if not (hum and hum.Health > 0 and head and root) then return false end
+	if Config.TeamCheck and isTeammate(plr) then return false end
+	if Config.FriendCheck and isFriend(plr) then return false end
+	return true
+end
+
+local function aimPointFor(char)
+	if Config.AimPart == "Head" then
+		local head = char:FindFirstChild("Head")
+		if head then return head.Position + Vector3.new(0, 0.4, 0) end
+	end
+	if Config.AimPart == "Torso" then
+		local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+		if torso then return torso.Position end
+	end
+	-- Nearest: gövdeye en yakin gorunur nokta
+	local best, bestD = nil, math.huge
+	local camPos = camera.CFrame.Position
+	for _, part in ipairs(char:GetChildren()) do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			local d = (part.Position - camPos).Magnitude
+			if d < bestD then best, bestD = part.Position, d end
+		end
+	end
+	return best
+end
+
+local function predict(root, pos, dist)
+	if Config.Prediction <= 0 then return pos end
+	local vel = root.AssemblyLinearVelocity
+	local travel = math.clamp(dist / 350, 0, 1.5)
+	return pos + vel * (Config.Prediction * travel)
+end
+
+local function getTarget()
+	local center = camera.ViewportSize / 2
+	local camPos = camera.CFrame.Position
+	local best, bestScore = nil, math.huge
+	local stickyPos = nil
+
+	if Config.Sticky and Hub.sticky then
+		local plr = Hub.sticky
+		if plr.Parent and plr.Character then
+			local char = plr.Character
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local head = char:FindFirstChild("Head")
+			local root = char:FindFirstChild("HumanoidRootPart")
+			if passesFilters(plr, char, hum, head, root) then
+				local pos = aimPointFor(char)
+				if pos then
+					local sp = camera:WorldToViewportPoint(pos)
+					if sp.Z > 0 then
+						local sd = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+						if sd <= Config.FOV * 1.6 then
+							local dist = (pos - camPos).Magnitude
+							stickyPos = predict(root, pos, dist)
+						end
+					end
+				end
+			end
+		end
+		if not stickyPos then Hub.sticky = nil end
+	end
+
+	if stickyPos then return stickyPos, Hub.sticky end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= lp and plr.Character then
+			local char = plr.Character
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local head = char:FindFirstChild("Head")
+			local root = char:FindFirstChild("HumanoidRootPart")
+
+			if passesFilters(plr, char, hum, head, root) then
+				local pos = aimPointFor(char)
+				if pos then
+					local dist = (pos - camPos).Magnitude
+					if dist <= Config.MaxAimDist then
+						local sp = camera:WorldToViewportPoint(pos)
+						if sp.Z > 0 then
+							local sd = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+							if sd <= Config.FOV then
+								local score = Config.TargetSort == "Distance" and dist or sd
+								local clear = true
+								if Config.WallCheck then
+									local filter = { char }
+									if lp.Character then table.insert(filter, lp.Character) end
+									rayParams.FilterDescendantsInstances = filter
+									if workspace:Raycast(camPos, pos - camPos, rayParams) then clear = false end
+								end
+								if clear and score < bestScore then
+									best, bestScore = predict(root, pos, dist), score
+									Hub.sticky = plr
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return best
+end
+
+local lastFire = 0
+
+local function stepAimbot()
+	if not refreshCamera() then return end
+
+	local aiming
+	if Config.AimMode == "Toggle" then
+		aiming = Hub.aimToggled
+	else
+		aiming = inputHeld(Config.AimKeyName)
+	end
+
+	if not (Config.Aimbot and aiming) then
+		Hub.aimDir = nil
+		return
+	end
+
+	local target = getTarget()
+	if not target then
+		Hub.aimDir = nil
+		return
+	end
+
+	local camPos = camera.CFrame.Position
+	local goalDir = (target - camPos).Unit
+
+	if Config.Instant then
+		Hub.aimDir = goalDir
+	else
+		Hub.aimDir = Hub.aimDir and Hub.aimDir:Lerp(goalDir, math.clamp(Config.Smoothing, 0.01, 1)) or goalDir
+	end
+	if Hub.aimDir.Magnitude < 1e-3 then Hub.aimDir = goalDir end
+
+	camera.CFrame = CFrame.lookAt(camPos, camPos + Hub.aimDir.Unit)
+
+	if Config.AutoFire and tick() - lastFire > 0.06 then
+		lastFire = tick()
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+		end)
+	end
+end
+
+---------------------------------------------------------------------
+-- ESP
+---------------------------------------------------------------------
+local function colorFor(plr, base)
+	if Config.Rainbow then
+		local h = (tick() * 0.15 + plr.UserId % 100 / 100) % 1
+		return hsv(h)
+	end
+	return base
+end
+
+local function drawSkeleton(data, char, color)
+	local pairsList = char:FindFirstChild("UpperTorso") and R15_PAIRS or R6_PAIRS
+	for i, line in ipairs(data.Lines) do
+		local pair = pairsList[i]
+		if pair then
+			local a = char:FindFirstChild(pair[1])
+			local b = char:FindFirstChild(pair[2])
+			if a and b then
+				local av = camera:WorldToViewportPoint(a.Position)
+				local bv = camera:WorldToViewportPoint(b.Position)
+				if av.Z > 0 and bv.Z > 0 then
+					local delta = Vector2.new(bv.X - av.X, bv.Y - av.Y)
+					local len = delta.Magnitude
+					line.Size = UDim2.fromOffset(len, 1)
+					line.Position = UDim2.fromOffset((av.X + bv.X) / 2, (av.Y + bv.Y) / 2)
+					line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+					line.BackgroundColor3 = color
+					line.Visible = len > 1
+				else
+					line.Visible = false
+				end
+			else
+				line.Visible = false
+			end
+		else
+			line.Visible = false
+		end
+	end
+end
+
+-- envanterdeki silahlari toplar
+local function scanWeapons(plr, char)
+	local equipped = char and char:FindFirstChildOfClass("Tool")
+	local backpack = plr:FindFirstChildOfClass("Backpack")
+	local stored = {}
+	if backpack then
+		for _, item in ipairs(backpack:GetChildren()) do
+			if item:IsA("Tool") then table.insert(stored, item.Name) end
+		end
+	end
+	return equipped, stored
+end
+
+local function stepESP()
+	if not refreshCamera() then return end
+
+	if not Config.ESP then
+		for _, data in pairs(Hub.Boxes) do
+			data.Frame.Visible = false
+			data.Tracer.Visible = false
+			data.Highlight.Enabled = false
+			for _, l in ipairs(data.Lines) do l.Visible = false end
+		end
+		return
+	end
+
+	local camPos = camera.CFrame.Position
+	local vp = camera.ViewportSize
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= lp then
+			local data = Hub.Boxes[plr]
+			if not data or not data.Frame.Parent then
+				data = createBox(plr)
+				Hub.Boxes[plr] = data
+			end
+
+			local char = plr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local head = char and char:FindFirstChild("Head")
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+
+			local visible = hum ~= nil and hum.Health > 0 and head ~= nil and root ~= nil
+			if visible and not Config.ShowTeammates and isTeammate(plr) then visible = false end
+
+			if not visible then
+				data.Frame.Visible = false
+				data.Tracer.Visible = false
+				data.Highlight.Enabled = false
+				for _, l in ipairs(data.Lines) do l.Visible = false end
+			else
+				local dist = (root.Position - camPos).Magnitude
+
+				if dist > Config.MaxDistance then
+					data.Frame.Visible = false
+					data.Tracer.Visible = false
+					data.Highlight.Enabled = false
+					for _, l in ipairs(data.Lines) do l.Visible = false end
+				else
+					local teammate = isTeammate(plr)
+					local color = colorFor(plr, teammate and Config.TeamColor or Config.EnemyColor)
+					local trans = Config.Transparency
+
+					local topV = camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.7, 0))
+					local botV = camera:WorldToViewportPoint(root.Position - Vector3.new(0, 2.6, 0))
+
+					if topV.Z <= 0 or botV.Z <= 0 then
+						data.Frame.Visible = false
+						data.Tracer.Visible = false
+					else
+						local height = math.abs(botV.Y - topV.Y)
+						if height < 6 then
+							data.Frame.Visible = false
+							data.Tracer.Visible = false
+						else
+							local width = math.clamp(height * 0.55, 10, 800)
+							local cx = (topV.X + botV.X) * 0.5
+
+							data.Frame.Position = UDim2.fromOffset(math.floor(cx - width / 2), math.floor(topV.Y))
+							data.Frame.Size = UDim2.fromOffset(math.floor(width), math.floor(height))
+							data.Frame.Visible = Config.Boxes
+							data.Stroke.Color = color
+							data.Stroke.Transparency = trans
+							data.Stroke.Thickness = Config.BoxStyle == "Corners" and 2 or 1.5
+
+							data.Name.Visible = Config.Names
+							data.Name.Text = plr.Name
+							data.Name.TextSize = Config.TextSize
+							data.Name.TextColor3 = color
+
+							data.Dist.Visible = Config.Distances
+							data.Dist.TextSize = math.max(Config.TextSize - 1, 8)
+							data.Dist.Text = math.floor(dist) .. "m"
+
+							-- silah durumu
+							if Config.Weapons then
+								local equipped, stored = scanWeapons(plr, char)
+								local count = #stored
+								if equipped then
+									data.Weapon.Text = "SILAH: " .. equipped.Name
+									data.Weapon.TextColor3 = Color3.fromRGB(255, 90, 90)
+								elseif count > 0 then
+									if Config.WeaponNames then
+										data.Weapon.Text = table.concat(stored, ", ")
+									else
+										data.Weapon.Text = "Silah cekili degil (" .. count .. ")"
+									end
+									data.Weapon.TextColor3 = Color3.fromRGB(255, 210, 90)
+								else
+									data.Weapon.Text = "Silahsiz"
+									data.Weapon.TextColor3 = Color3.fromRGB(150, 150, 160)
+								end
+								data.Weapon.Visible = true
+								data.Weapon.TextSize = math.max(Config.TextSize - 2, 8)
+							else
+								data.Weapon.Visible = false
+							end
+
+							local hp = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+							data.Health.Visible = Config.HealthBar
+							data.Health.Size = UDim2.fromScale(1, hp)
+							data.Health.BackgroundColor3 = Color3.fromRGB(255 * (1 - hp), 220 * hp, 70)
+
+							data.HeadDot.Visible = Config.HeadDot
+							data.HeadDot.BackgroundColor3 = color
+							data.HeadDot.Position = UDim2.fromOffset(math.floor(cx), math.floor(topV.Y))
+
+							if Config.Skeleton then
+								drawSkeleton(data, char, color)
+							else
+								for _, l in ipairs(data.Lines) do l.Visible = false end
+							end
+
+							if Config.Tracers then
+								local originX = vp.X / 2
+								local originY = vp.Y
+								local delta = Vector2.new(cx - originX, topV.Y - originY)
+								local len = delta.Magnitude
+								data.Tracer.Size = UDim2.fromOffset(len, 1.5)
+								data.Tracer.Position = UDim2.fromOffset((originX + cx) / 2, (originY + topV.Y) / 2)
+								data.Tracer.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+								data.Tracer.BackgroundColor3 = colorFor(plr, Config.TracerColor)
+								data.Tracer.BackgroundTransparency = trans + 0.2
+								data.Tracer.Visible = true
+							else
+								data.Tracer.Visible = false
+							end
+
+							if Config.Chams then
+								if data.Highlight.Parent ~= char then
+									data.Highlight.Parent = char
+								end
+								data.Highlight.FillColor = color
+								data.Highlight.FillTransparency = 0.65
+								data.Highlight.Enabled = true
+							else
+								data.Highlight.Enabled = false
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+RunService:BindToRenderStep("veniceAimbot", Enum.RenderPriority.Camera.Value + 10, stepAimbot)
+RunService:BindToRenderStep("veniceESP", Enum.RenderPriority.Camera.Value + 11, stepESP)
+
+---------------------------------------------------------------------
+-- widgets
+---------------------------------------------------------------------
+local function makeToggle(parent, label, key)
+	local row = Instance.new("TextButton")
+	row.Size = UDim2.new(1, 0, 0, 24)
+	row.BackgroundTransparency = 1
+	row.AutoButtonColor = false
+	row.Text = ""
+	row.Parent = parent
+
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.new(1, -46, 1, 0)
+	text.Position = UDim2.fromOffset(6, 0)
+	text.BackgroundTransparency = 1
+	text.Font = Enum.Font.Gotham
+	text.TextSize = 12
+	text.TextXAlignment = Enum.TextXAlignment.Left
+	text.Text = label
+	text.Parent = row
+
+	local pill = Instance.new("Frame")
+	pill.AnchorPoint = Vector2.new(1, 0.5)
+	pill.Position = UDim2.new(1, -6, 0.5, 0)
+	pill.Size = UDim2.fromOffset(30, 14)
+	pill.BorderSizePixel = 0
+	pill.Parent = row
+	Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("Frame")
+	knob.AnchorPoint = Vector2.new(0, 0.5)
+	knob.Size = UDim2.fromOffset(10, 10)
+	knob.BorderSizePixel = 0
+	knob.Parent = pill
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local function refresh()
+		local on = Config[key]
+		text.TextColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(148, 148, 160)
+		knob.BackgroundColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(120, 120, 130)
+		TweenService:Create(pill, TweenInfo.new(0.15), {
+			BackgroundColor3 = on and Color3.fromRGB(96, 112, 255) or Color3.fromRGB(52, 52, 60),
+		}):Play()
+		TweenService:Create(knob, TweenInfo.new(0.15), {
+			Position = on and UDim2.new(1, -12, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+		}):Play()
+	end
+
+	bind(row.MouseButton1Click, function()
+		Config[key] = not Config[key]
+		refresh()
+	end)
+
+	refresh()
+end
+
+local function makeSlider(parent, label, minV, maxV, key, suffix)
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 0, 32)
+	holder.BackgroundTransparency = 1
+	holder.Parent = parent
+
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.new(1, 0, 0, 13)
+	text.BackgroundTransparency = 1
+	text.Font = Enum.Font.Gotham
+	text.TextSize = 11
+	text.TextColor3 = Color3.fromRGB(198, 198, 208)
+	text.TextXAlignment = Enum.TextXAlignment.Left
+	text.Parent = holder
+
+	local bar = Instance.new("Frame")
+	bar.Position = UDim2.new(0, 0, 0, 21)
+	bar.Size = UDim2.new(1, 0, 0, 5)
+	bar.BackgroundColor3 = Color3.fromRGB(52, 52, 60)
+	bar.BorderSizePixel = 0
+	bar.Parent = holder
+	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new((Config[key] - minV) / (maxV - minV), 0, 1, 0)
+	fill.BackgroundColor3 = Color3.fromRGB(120, 130, 255)
+	fill.BorderSizePixel = 0
+	fill.Parent = bar
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local dragging = false
+
+	local function refresh()
+		fill.Size = UDim2.new((Config[key] - minV) / (maxV - minV), 0, 1, 0)
+		text.Text = label .. ": " .. tostring(Config[key]) .. (suffix or "")
+	end
+
+	local function apply(x)
+		local alpha = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+		Config[key] = math.floor((minV + (maxV - minV) * alpha) * 100 + 0.5) / 100
+		refresh()
+		if key == "FOV" then fovCircle.Size = UDim2.fromOffset(Config.FOV * 2, Config.FOV * 2) end
+	end
+
+	bind(bar.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			apply(input.Position.X)
+		end
+	end)
+	bind(UserInputService.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+	end)
+	bind(UserInputService.InputChanged, function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then apply(input.Position.X) end
+	end)
+
+	refresh()
+end
+
+local function makeCycle(parent, label, key, options, suffix)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 24)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 12
+	btn.TextColor3 = Color3.fromRGB(220, 220, 230)
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+
+	local function refresh()
+		btn.Text = label .. ": " .. tostring(Config[key]) .. (suffix or "")
+	end
+
+	bind(btn.MouseButton1Click, function()
+		local idx = 1
+		for i, v in ipairs(options) do
+			if v == Config[key] then idx = i break end
+		end
+		Config[key] = options[idx % #options + 1]
+		refresh()
+	end)
+
+	refresh()
+end
+
+local function makeKeybind(parent, label, key)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 24)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 12
+	btn.TextColor3 = Color3.fromRGB(220, 220, 230)
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+
+	local function refresh()
+		btn.Text = label .. ": " .. tostring(Config[key])
+	end
+
+	bind(btn.MouseButton1Click, function()
+		Hub.listening = key
+		btn.Text = label .. ": ..."
+	end)
+
+	Hub["refresh_" .. key] = refresh
+	refresh()
+end
+
+---------------------------------------------------------------------
+-- window
+---------------------------------------------------------------------
+local window = Instance.new("Frame")
+window.Size = UDim2.fromOffset(230, 0)
+window.AutomaticSize = Enum.AutomaticSize.Y
+window.Position = UDim2.fromOffset(30, 110)
+window.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+window.BorderSizePixel = 0
+window.Parent = gui
+Instance.new("UICorner", window).CornerRadius = UDim.new(0, 8)
+local winStroke = Instance.new("UIStroke")
+winStroke.Color = Color3.fromRGB(45, 45, 55)
+winStroke.Parent = window
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 30)
+header.BackgroundTransparency = 1
+header.Parent = window
+
+local title = Instance.new("TextLabel")
+title.Position = UDim2.fromOffset(10, 0)
+title.Size = UDim2.new(1, -40, 1, 0)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 12
+title.TextColor3 = Color3.fromRGB(235, 235, 245)
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "VENICE HUB  ·  v2"
+title.Parent = header
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+closeBtn.Position = UDim2.new(1, -8, 0.5, 0)
+closeBtn.Size = UDim2.fromOffset(18, 18)
+closeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+closeBtn.Text = "×"
+closeBtn.TextColor3 = Color3.fromRGB(230, 230, 240)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.BorderSizePixel = 0
+closeBtn.AutoButtonColor = false
+closeBtn.Parent = header
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+bind(closeBtn.MouseButton1Click, function()
+	Config.HudVisible = false
+	window.Visible = false
+	notify("Menu gizlendi")
+end)
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -16, 0, 22)
+tabBar.Position = UDim2.fromOffset(8, 32)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = window
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.Parent = tabBar
+
+local pageHolder = Instance.new("Frame")
+pageHolder.Size = UDim2.new(1, -16, 0, 0)
+pageHolder.Position = UDim2.fromOffset(8, 58)
+pageHolder.AutomaticSize = Enum.AutomaticSize.Y
+pageHolder.BackgroundTransparency = 1
+pageHolder.Parent = window
+
+local pages = {}
+local activePage = nil
+local tabButtons = {}
+
+local function showPage(name)
+	for pName, page in pairs(pages) do
+		page.Visible = pName == name
+	end
+	for pName, btn in pairs(tabButtons) do
+		btn.TextColor3 = pName == name and Color3.fromRGB(240, 240, 250) or Color3.fromRGB(120, 120, 132)
+		btn.BackgroundColor3 = pName == name and Color3.fromRGB(32, 32, 40) or Color3.fromRGB(22, 22, 28)
+	end
+	activePage = name
+end
+
+local function makeTab(name)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(68, 22)
+	btn.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.Gotham
+	btn.TextSize = 11
+	btn.TextColor3 = Color3.fromRGB(120, 120, 132)
+	btn.Text = name
+	btn.Parent = tabBar
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+	bind(btn.MouseButton1Click, function() showPage(name) end)
+
+	local page = Instance.new("Frame")
+	page.Size = UDim2.new(1, 0, 0, 0)
+	page.AutomaticSize = Enum.AutomaticSize.Y
+	page.BackgroundTransparency = 1
+	page.Visible = false
+	page.Parent = pageHolder
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 2)
+	layout.Parent = page
+
+	pages[name] = page
+	tabButtons[name] = btn
+	return page
+end
+
+local function section(page, text)
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 0, 18)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 10
+	label.TextColor3 = Color3.fromRGB(120, 130, 255)
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Text = string.upper(text)
+	label.Parent = page
+	return label
+end
+
+local function spacer(page, h)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.new(1, 0, 0, h or 6)
+	f.BackgroundTransparency = 1
+	f.Parent = page
+end
+
+---------------------------------------------------------------------
+-- pages
+---------------------------------------------------------------------
+local aimPage = makeTab("Aimbot")
+makeToggle(aimPage, "Aimbot", "Aimbot")
+makeKeybind(aimPage, "Aim tusu", "AimKeyName")
+makeCycle(aimPage, "Mod", "AimMode", { "Hold", "Toggle" })
+makeCycle(aimPage, "Hedef", "TargetSort", { "Crosshair", "Distance" })
+makeCycle(aimPage, "Nisan noktasi", "AimPart", { "Head", "Torso", "Nearest" })
+section(aimPage, "Davranis")
+makeToggle(aimPage, "Anlik kilit", "Instant")
+makeSlider(aimPage, "Yumusatma", 0.05, 1, "Smoothing")
+makeSlider(aimPage, "On gorü", 0, 0.6, "Prediction")
+makeToggle(aimPage, "Yapiskan hedef", "Sticky")
+makeToggle(aimPage, "Otomatik ates", "AutoFire")
+section(aimPage, "Filtre")
+makeToggle(aimPage, "Takim kontrolu", "TeamCheck")
+makeToggle(aimPage, "Arkadas kontrolu", "FriendCheck")
+makeToggle(aimPage, "Duvar kontrolu", "WallCheck")
+makeSlider(aimPage, "Max mesafe", 100, 2000, "MaxAimDist", "m")
+section(aimPage, "FOV")
+makeSlider(aimPage, "FOV yaricapi", 40, 400, "FOV", "px")
+makeToggle(aimPage, "FOV dolgusu", "FOVFill")
+
+local visPage = makeTab("Gorsel")
+makeToggle(visPage, "ESP", "ESP")
+section(visPage, "Ogrenler")
+makeToggle(visPage, "Kutu", "Boxes")
+makeCycle(visPage, "Kutu stili", "BoxStyle", { "Full", "Corners" })
+makeToggle(visPage, "Isim", "Names")
+makeToggle(visPage, "Mesafe", "Distances")
+makeToggle(visPage, "Can bari", "HealthBar")
+makeToggle(visPage, "Iskelet", "Skeleton")
+makeToggle(visPage, "Tracer", "Tracers")
+makeToggle(visPage, "Kafa noktasi", "HeadDot")
+makeToggle(visPage, "Chams", "Chams")
+makeToggle(visPage, "Silah durumu", "Weapons")
+makeToggle(visPage, "Silah isimleri", "WeaponNames")
+section(visPage, "Stil")
+makeSlider(visPage, "Yazi boyutu", 8, 16, "TextSize")
+makeSlider(visPage, "Seffaflik", 0, 0.8, "Transparency")
+makeToggle(visPage, "Gokkusagi", "Rainbow")
+makeToggle(visPage, "Takim arkadaslari", "ShowTeammates")
+makeSlider(visPage, "Max mesafe", 100, 3000, "MaxDistance", "m")
+
+local setPage = makeTab("Ayarlar")
+makeKeybind(setPage, "Menu tusu", "GuiKeyName")
+makeToggle(setPage, "Watermark", "Watermark")
+makeToggle(setPage, "Bildirimler", "Notifications")
+
+local function serialize()
+	local out = {}
+	for k, v in pairs(Config) do
+		if typeof(v) == "EnumItem" then
+			out[k] = v.Name
+		elseif typeof(v) == "Color3" then
+			out[k] = { math.floor(v.R * 255), math.floor(v.G * 255), math.floor(v.B * 255) }
+		else
+			out[k] = v
+		end
+	end
+	return out
+end
+
+local function saveConfig()
+	pcall(function()
+		writefile("venicehub.json", HttpService:JSONEncode(serialize()))
+	end)
+	notify("Config kaydedildi")
+end
+
+local function loadConfig()
+	pcall(function()
+		local raw = readfile("venicehub.json")
+		local data = HttpService:JSONDecode(raw)
+		for k, v in pairs(data) do
+			if Config[k] ~= nil then
+				if type(v) == "table" then
+					Config[k] = Color3.fromRGB(v[1], v[2], v[3])
+				else
+					Config[k] = v
+				end
+			end
+		end
+		for _, key in ipairs({ "AimKeyName", "GuiKeyName" }) do
+			if Hub["refresh_" .. key] then Hub["refresh_" .. key]() end
+		end
+	end)
+	notify("Config yuklendi")
+end
+
+local saveBtn = Instance.new("TextButton")
+saveBtn.Size = UDim2.new(1, 0, 0, 24)
+saveBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+saveBtn.BorderSizePixel = 0
+saveBtn.AutoButtonColor = false
+saveBtn.Font = Enum.Font.Gotham
+saveBtn.TextSize = 12
+saveBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+saveBtn.Text = "Config kaydet"
+saveBtn.Parent = setPage
+Instance.new("UICorner", saveBtn).CornerRadius = UDim.new(0, 4)
+bind(saveBtn.MouseButton1Click, saveConfig)
+
+local loadBtn = Instance.new("TextButton")
+loadBtn.Size = UDim2.new(1, 0, 0, 24)
+loadBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+loadBtn.BorderSizePixel = 0
+loadBtn.AutoButtonColor = false
+loadBtn.Font = Enum.Font.Gotham
+loadBtn.TextSize = 12
+loadBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+loadBtn.Text = "Config yukle"
+loadBtn.Parent = setPage
+Instance.new("UICorner", loadBtn).CornerRadius = UDim.new(0, 4)
+bind(loadBtn.MouseButton1Click, loadConfig)
+
+spacer(setPage, 10)
+showPage("Aimbot")
+
+---------------------------------------------------------------------
+-- drag
+---------------------------------------------------------------------
+do
+	local dragging, startPos, startInput
+	bind(header.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			startInput = input.Position
+			startPos = window.Position
+		end
+	end)
+	bind(UserInputService.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+	end)
+	bind(UserInputService.InputChanged, function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = input.Position - startInput
+			window.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + d.X,
+				startPos.Y.Scale, startPos.Y.Offset + d.Y
+			)
+		end
+	end)
+end
+
+---------------------------------------------------------------------
+-- input
+---------------------------------------------------------------------
+bind(UserInputService.InputBegan, function(input, processed)
+	if processed then return end
+
+	-- keybind dinleyici
+	if Hub.listening then
+		local name
+		if input.UserInputType == Enum.UserInputType.Keyboard then
+			name = input.KeyCode.Name
+		elseif input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.MouseButton2
+			or input.UserInputType == Enum.UserInputType.MouseButton3 then
+			name = input.UserInputType.Name
+		end
+		if name then
+			Config[Hub.listening] = name
+			if Hub["refresh_" .. Hub.listening] then Hub["refresh_" .. Hub.listening]() end
+			notify("Tus atandi: " .. name)
+			Hub.listening = nil
+		end
+		return
+	end
+
+	-- toggle modunda nisan
+	if Config.Aimbot and Config.AimMode == "Toggle" then
+		local kind, val = resolveInput(Config.AimKeyName)
+		if kind == "key" and input.KeyCode == val then
+			Hub.aimToggled = not Hub.aimToggled
+		end
+	end
+
+	-- menu tusu
+	local gKind, gVal = resolveInput(Config.GuiKeyName)
+	if (gKind == "key" and input.KeyCode == gVal) or (gKind == "mouse" and input.UserInputType == gVal) then
+		Config.HudVisible = not Config.HudVisible
+		window.Visible = Config.HudVisible
+	end
+end)
+
+---------------------------------------------------------------------
+-- per-frame hud
+---------------------------------------------------------------------
+local frames = 0
+local fpsClock = tick()
+
+RunService.RenderStepped:Connect(function(dt)
+	-- fov dairesi
+	fovCircle.Visible = Config.FOVFill or Config.Aimbot
+	fovCircle.BackgroundTransparency = Config.FOVFill and 0.85 or 1
+	local fovColor = Config.Rainbow and hsv(tick() * 0.15 % 1) or Config.FOVColor
+	fovCircle.BackgroundColor3 = fovColor
+	fovStroke.Color = fovColor
+	fovCircle.Size = UDim2.fromOffset(Config.FOV * 2, Config.FOV * 2)
+
+	-- watermark
+	mark.Visible = Config.Watermark
+	if Config.Watermark then
+		frames = frames + 1
+		if tick() - fpsClock >= 1 then
+			Hub.fps = frames
+			frames = 0
+			fpsClock = tick()
+			local ping = "?"
+			pcall(function()
+				ping = tostring(math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()))
+			end)
+			markLabel.Text = string.format("venice hub · %dfps · %sms", Hub.fps, ping)
+		end
+	end
+end)
+
+---------------------------------------------------------------------
+-- lifecycle
+---------------------------------------------------------------------
+for _, plr in ipairs(Players:GetPlayers()) do setupPlayer(plr) end
+bind(Players.PlayerAdded, setupPlayer)
+bind(Players.PlayerRemoving, destroyBox)
+
+local function watchCharacter(char)
+	Hub.aimDir = nil
+	Hub.sticky = nil
+	local hum = char:WaitForChild("Humanoid", 5)
+	if hum then
+		camera = workspace.CurrentCamera
+		if camera then camera.CameraSubject = hum end
+		bind(hum.Died, function()
+			Hub.aimDir = nil
+			Hub.sticky = nil
+			Hub.aimToggled = false
+		end)
+	end
+end
+
+if lp.Character then task.spawn(watchCharacter, lp.Character) end
+bind(lp.CharacterAdded, function(char) task.spawn(watchCharacter, char) end)
+bind(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+	camera = workspace.CurrentCamera
+	Hub.aimDir = nil
+end)
+
+---------------------------------------------------------------------
+-- cleanup
+---------------------------------------------------------------------
+function Hub.Destroy()
+	for _, c in ipairs(Hub.Connections) do pcall(function() c:Disconnect() end) end
+	pcall(function() RunService:UnbindFromRenderStep("veniceAimbot") end)
+	pcall(function() RunService:UnbindFromRenderStep("veniceESP") end)
+	for plr in pairs(Hub.Boxes) do destroyBox(plr) end
+	pcall(function() gui:Destroy() end)
+	_G.__veniceHub = nil
+end
+
+notify("Venice Hub v2 yuklendi")
+print("[Venice Hub v2] Hazir.")
